@@ -10,7 +10,7 @@
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
-import type { ApprovalSetting, ToolSource } from '@tensorpass/aiconnect';
+import type { ApprovalSetting, ToolSource, VerifyAction } from '@tensorpass/aiconnect';
 import { AiConnectProvider } from '@tensorpass/aiconnect-react';
 import type { AiModuleProps } from '@tensorpass/aiconnect-react';
 import moduleStyles from '@tensorpass/aiconnect-react/styles.css';
@@ -24,12 +24,13 @@ import { addPageTokens } from './pageTokens.ts';
 export type SharedProps = AiModuleProps;
 
 // The properties a page may set before this script defines the element, which the element then takes over.
-const PROPERTIES = ['tools', 'approval'] as const;
+const PROPERTIES = ['tools', 'approval', 'verifyAction'] as const;
 
 export abstract class ModuleElement extends HTMLElement {
   #root: Root | null = null;
   #tools: ToolSource | undefined;
   #approval: ApprovalSetting | undefined;
+  #verifyAction: VerifyAction | undefined;
   readonly #mount: HTMLDivElement;
   // Draws the module again when the page adds or removes its footer child.
   readonly #children = new MutationObserver(() => this.render());
@@ -61,6 +62,16 @@ export abstract class ModuleElement extends HTMLElement {
 
   set approval(setting: ApprovalSetting | undefined) {
     this.#approval = setting;
+    this.render();
+  }
+
+  // Runs the site's own second factor for a call whose rule asks for `verify`, and resolves to its proof.
+  get verifyAction(): VerifyAction | undefined {
+    return this.#verifyAction;
+  }
+
+  set verifyAction(verify: VerifyAction | undefined) {
+    this.#verifyAction = verify;
     this.render();
   }
 
@@ -97,7 +108,9 @@ export abstract class ModuleElement extends HTMLElement {
   }
 
   #props(): SharedProps {
-    return elementProps(this, { tools: this.#tools, approval: this.#approval, footer: this.#footer() });
+    return elementProps(this, {
+      tools: this.#tools, approval: this.#approval, verifyAction: this.#verifyAction, footer: this.#footer(),
+    });
   }
 
   protected render(): void {

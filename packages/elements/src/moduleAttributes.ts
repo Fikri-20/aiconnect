@@ -8,7 +8,7 @@
 // mode of tool approval, `ask`, `auto` or `trust`; a policy with rules, whose `when` is a function, goes through the
 // element's `approval` property (ModuleElement.tsx).
 
-import type { ApprovalMode, ApprovalSetting, GuardPolicy, ToolSource } from '@tensorpass/aiconnect';
+import type { ApprovalMode, ApprovalSetting, GuardPolicy, ToolSource, VerifyAction } from '@tensorpass/aiconnect';
 import type { AttachmentPolicy } from '@tensorpass/aiconnect/attachments';
 import { builtInModuleMessages } from '@tensorpass/aiconnect-react';
 import type { ReactNode } from 'react';
@@ -181,15 +181,18 @@ export function moduleProps(element: HTMLElement): Omit<AiModuleProps, 'tools'> 
   };
 }
 
-// What an element holds besides its attributes: the `tools` and `approval` properties, and the page's footer.
+// What an element holds besides its attributes: the `tools`, `approval` and `verifyAction` properties, and the footer.
 export interface ElementExtras {
   tools?: ToolSource;
   approval?: ApprovalSetting;
+  verifyAction?: VerifyAction;
   footer?: ReactNode;
 }
 
 // The props an element gives its module. The `approval` property, a whole policy, wins over the attribute's mode.
-export function elementProps(element: HTMLElement, { tools, approval, footer }: ElementExtras): AiModuleProps {
+export function elementProps(
+  element: HTMLElement, { tools, approval, verifyAction, footer }: ElementExtras,
+): AiModuleProps {
   const attributes = moduleProps(element);
-  return { ...attributes, tools, footer, approval: approval ?? attributes.approval };
+  return { ...attributes, tools, verifyAction, footer, approval: approval ?? attributes.approval };
 }

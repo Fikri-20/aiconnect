@@ -4,7 +4,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ChatMessage, ChatRequest, ChatResponse, ProviderSession, ToolSource } from '@tensorpass/aiconnect';
+import type {
+  ActionProof, ChatMessage, ChatRequest, ChatResponse, ProviderSession, ToolCallOptions, ToolSource, VerifyAction,
+} from '@tensorpass/aiconnect';
 import { APPROVAL_INSTRUCTIONS } from '@tensorpass/aiconnect/approval';
 import type { ApprovalSetting } from '@tensorpass/aiconnect/approval';
 import type { ChatTurn } from './useAiChat.ts';
@@ -38,14 +40,16 @@ function orderSession(answers: string[], verdicts: string[] = []) {
 
 function shop() {
   const ran: string[] = [];
+  const proofs: (ActionProof | undefined)[] = [];
   const tools: ToolSource = {
     listTools: async () => [{ name: 'place_order', title: 'Place an order', description: 'Order', inputSchema: {} }],
-    callTool: async (name) => {
+    callTool: async (name, _args, options?: ToolCallOptions) => {
       ran.push(name);
+      proofs.push(options?.approvalProof);
       return 'order 42 placed';
     },
   };
-  return { tools, ran };
+  return { tools, ran, proofs };
 }
 
 const turns = () => cells.values[5] as ChatTurn[];
@@ -59,9 +63,11 @@ async function card() {
   return turns().at(-1)!.tools[0];
 }
 
-function useChatWith(session: ProviderSession, tools: ToolSource, approval?: ApprovalSetting) {
+function useChatWith(
+  session: ProviderSession, tools: ToolSource, approval?: ApprovalSetting, verifyAction?: VerifyAction,
+) {
   connect(session);
-  return useAiChat({ system: 'You sell books.', tools, approval });
+  return useAiChat({ system: 'You sell books.', tools, approval, verifyAction });
 }
 
 test('a pending call waits with decide, and an approval runs it once', async () => {
@@ -136,4 +142,61 @@ test('a blocked call runs once with allowAnyway, and the model\'s answer continu
   assert.deepEqual(ran, ['place_order']);
   assert.equal(turns()[0].answer, 'Ordering.\n\nThe check blocked the order.\n\nYour order is placed.');
   assert.equal(turns().length, 1);
+});
+
+const VERIFY_SETTING: ApprovalSetting = { mode: 'trust', rules: [{ tool: 'place_order', effect: 'verify' }] };
+
+test('a verify rule marks the card verifying while verifyAction runs and passes the proof to the tool', async () => {
+  const { tools, ran, proofs } = shop();
+  let finishVerify!: (proof: ActionProof) => void;
+  const verifyAction: VerifyAction = () => new Promise<ActionProof>((resolve) => {
+    finishVerify = resolve;
+  });
+  const chat = useChatWith(orderSession(['Verified and ordered.']).session, tools, VERIFY_SETTING, verifyAction);
+  const sent = chat.send('Order Piranesi');
+  const waiting = await card();
+  assert.deepEqual(waiting.approval, { status: 'pending', title: 'Place an order', offersKind: false,
+    fellBack: false, factor: 'verify' });
+  waiting.decide?.('approve');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const pending = turns()[0].tools[0];
+  assert.equal(pending.approval?.verifying, true);
+  assert.equal(pending.decide, undefined);
+  assert.deepEqual(ran, []);
+  finishVerify('webauthn-proof-1');
+  await sent;
+  const [activity] = turns()[0].tools;
+  assert.equal(activity.approval?.status, 'approved');
+  assert.equal(activity.approval?.verifying, undefined);
+  assert.deepEqual(ran, ['place_order']);
+  assert.deepEqual(proofs, ['webauthn-proof-1']);
+});
+
+test('a wrong factor settles the verify card as declined without running the tool', async () => {
+  const { tools, ran } = shop();
+  const chat = useChatWith(orderSession(['I did not order it.']).session, tools, VERIFY_SETTING, async () => false);
+  const sent = chat.send('Order Piranesi');
+  (await card()).decide?.('approve');
+  await sent;
+  const [activity] = turns()[0].tools;
+  assert.equal(activity.approval?.status, 'declined');
+  assert.equal(activity.approval?.verifying, undefined);
+  assert.deepEqual(ran, []);
+  assert.equal(turns()[0].answer, 'Ordering.\n\nI did not order it.');
+});
+
+test('a closed passkey prompt settles the verify card as declined without running the tool', async () => {
+  const { tools, ran } = shop();
+  const closedPrompt: VerifyAction = async () => {
+    throw new DOMException('The operation was aborted', 'NotAllowedError');
+  };
+  const chat = useChatWith(orderSession(['I did not order it.']).session, tools, VERIFY_SETTING, closedPrompt);
+  const sent = chat.send('Order Piranesi');
+  (await card()).decide?.('approve');
+  await sent;
+  const [activity] = turns()[0].tools;
+  assert.equal(activity.approval?.status, 'declined');
+  assert.equal(activity.approval?.verifying, undefined);
+  assert.deepEqual(ran, []);
+  assert.equal(turns()[0].answer, 'Ordering.\n\nI did not order it.');
 });

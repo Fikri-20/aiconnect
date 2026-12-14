@@ -179,13 +179,19 @@ export type WalletLink =
     toolImages?: boolean;
   };
 
+// The proof a site's second factor produces for a call, such as a signed token string or a JSON object the site's
+// server checks before running the action.
+export type ActionProof = string | Record<string, unknown>;
+
 // What a tool call receives besides its arguments. `signal` aborts when the visitor stops the answer: a
 // source that passes it to its request cancels the call, and the conversation stops waiting either way. `images`
 // says the model reads images in a tool result: a source may then answer with image parts, which reach the model.
-// Without it, the conversation gives the model a text stand in for each image a source returns.
+// Without it, the conversation gives the model a text stand in for each image a source returns. `approvalProof`
+// carries the proof `verifyAction` resolved to when a `verify` rule required a second factor.
 export interface ToolCallOptions {
   signal?: AbortSignal;
   images?: boolean;
+  approvalProof?: ActionProof;
 }
 
 // What a reading of the tool catalog receives. `signal` aborts when the visitor stops the answer while the

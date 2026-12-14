@@ -74,3 +74,9 @@ test('the approval property gives a whole policy and wins over the attribute\'s 
   assert.equal(elementProps(fakeElement({ approval: 'trust' }), {}).approval, 'trust');
   assert.equal(elementProps(fakeElement({}), {}).approval, undefined);
 });
+
+test('the verifyAction property passes through elementProps to the module', () => {
+  const verifyAction = async () => 'proof-token';
+  assert.equal(elementProps(fakeElement({}), { verifyAction }).verifyAction, verifyAction);
+  assert.equal(elementProps(fakeElement({}), {}).verifyAction, undefined);
+});

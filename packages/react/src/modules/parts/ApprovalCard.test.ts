@@ -108,6 +108,30 @@ test('a tool the site hides and names nowhere shows its card under a generic nam
   assert.ok(!html.includes('internal_refund'));
 });
 
+test('a card for a verify rule shows Verify in place of Approve, with no "always approve", and Verifying while running',
+  () => {
+    const waiting = drawn({ approval: { status: 'pending', factor: 'verify', offersKind: true }, decide });
+    assert.match(waiting, /Verify this action\? <span class="aic-approval-action">Order a book<\/span>/);
+    assert.deepEqual(buttons(waiting), ['Verify', 'Decline']);
+
+    const verifying = drawn({ approval: { status: 'pending', factor: 'verify', verifying: true } });
+    assert.match(verifying, /Verify this action\? <span class="aic-approval-action">Order a book<\/span>/);
+    assert.deepEqual(buttons(verifying), []);
+    assert.match(verifying, /<p class="aic-approval-status">Verifying<\/p>/);
+    assert.ok(!verifying.includes('aic-thinking'));
+
+    const stopped = drawn({ approval: { status: 'pending', factor: 'verify', verifying: true } }, { live: false });
+    assert.match(stopped, /<p class="aic-approval-status">Not answered<\/p>/);
+
+    const french = drawn({ approval: { status: 'pending', factor: 'verify' }, decide }, { locale: 'fr' });
+    assert.match(french, /Vérifier cette action\u00a0\?/);
+    assert.deepEqual(buttons(french), ['Vérifier', 'Refuser']);
+
+    const arabic = drawn({ approval: { status: 'pending', factor: 'verify' }, decide }, { locale: 'ar' });
+    assert.match(arabic, /هل تريد التحقق من هذا الإجراء؟/);
+    assert.deepEqual(buttons(arabic), ['تحقق', 'رفض']);
+  });
+
 test('every language gives every word of the card, with no dash between words', () => {
   const keys = Object.keys(builtInApprovalMessages.en) as (keyof ApprovalMessages)[];
   for (const [locale, messages] of Object.entries(builtInApprovalMessages)) {

@@ -20,6 +20,7 @@ import type { ConversationApproval } from './approval/approvalGate.ts';
 import { withApprovalInstructions } from './approval/approvalInstructions.ts';
 import { noteApproval } from './approval/approvalMemory.ts';
 import { checkApprovalPolicy } from './approval/approvalPolicy.ts';
+import type { VerifyAction } from './approval/approvalPolicy.ts';
 import type { ApprovalMemory } from './approval/approvalMemory.ts';
 import { GuardStop } from './guards/chatGuard.ts';
 import type { ChatGuard } from './guards/chatGuard.ts';
@@ -27,8 +28,8 @@ import type { AnswerStop } from './guards/policy.ts';
 import { toolError } from './toolError.ts';
 import { drawnToolResult, hasImages, toolResultsForModel, toolResultStandIn } from './toolResults.ts';
 import type {
-  AssistantMessage, ChatMessage, ChatResponse, ProviderSession, ToolCall, ToolDefinition, ToolMessage, ToolResultPart,
-  ToolSource,
+  ActionProof, AssistantMessage, ChatMessage, ChatResponse, ProviderSession, ToolCall, ToolDefinition, ToolMessage,
+  ToolResultPart, ToolSource,
 } from './types.ts';
 import { untilStopped } from './untilStopped.ts';
 import { WalletRequestError } from './walletProvider.ts';
@@ -66,6 +67,9 @@ export interface ConversationOptions extends ConversationHooks {
   // Tool approval: the site's policy, the card the interface shows and the conversation's memory. Without it, every
   // call the model was offered runs as soon as the model asks.
   approval?: ConversationApproval;
+  // Runs the site's own second factor for a call whose rule asks for `verify`, and resolves to the proof its server
+  // checks. Passed to the tool call as `approvalProof`.
+  verifyAction?: VerifyAction;
   // A call the Auto classifier blocked that the visitor allowed anyway: the run runs it once, then asks the model.
   allowedCall?: ToolCall;
 }
@@ -219,13 +223,16 @@ async function keptResult(result: string | ToolResultPart[], images: boolean): P
 
 // Runs one call with the run's signal. A failing tool answers the model with a tool error, while a stopped
 // run ends the conversation, so Stop does not wait for a tool that hangs.
-async function runToolCall(tools: ToolSource, call: ToolCall, run: ConversationRun): Promise<ToolMessage> {
+async function runToolCall(
+  tools: ToolSource, call: ToolCall, run: ConversationRun, approvalProof?: ActionProof,
+): Promise<ToolMessage> {
   const { options: hooks, signal } = run;
   const images = hooks.toolImages === true;
   hooks.onToolCall?.(call);
   let content: string | ToolResultPart[];
   try {
-    const result = await untilStopped(tools.callTool(call.name, call.arguments, { signal, images }), signal);
+    const callOptions = approvalProof !== undefined ? { signal, images, approvalProof } : { signal, images };
+    const result = await untilStopped(tools.callTool(call.name, call.arguments, callOptions), signal);
     content = await untilStopped(keptResult(result, images), signal);
   } catch (error) {
     signal?.throwIfAborted();
@@ -252,28 +259,30 @@ function refusalOf(call: ToolCall, offered: ToolDefinition[], hasRoom: boolean):
   return hasRoom ? null : refuse(TOO_MANY_CALLS);
 }
 
-// The tool error the approval gate gives a call in place of its run, or null when the call may run. The gate reads
-// the conversation as the site gave it, the calls of this answer included.
-async function approvalRefusal(
+type ApprovalGateResult = { refusal: ChatMessage } | { refusal: null; proof?: ActionProof };
+
+// The tool error the approval gate gives a call in place of its run, or `{ refusal: null }` with any second factor
+// proof. The gate reads the conversation as the site gave it, the calls of this answer included.
+async function approvalGate(
   run: ConversationRun, call: ToolCall, tools: OfferedTools, results: ChatMessage[],
-): Promise<ChatMessage | null> {
+): Promise<ApprovalGateResult> {
   const { options, approvalMemory } = run;
   if (!options.approval || !approvalMemory) {
-    return null;
+    return { refusal: null };
   }
-  const content = await gateToolCall({
+  const outcome = await gateToolCall({
     approval: options.approval, memory: approvalMemory, session: options.session, offered: tools.definitions,
-    messages: [...options.messages, ...run.added, ...results], signal: run.signal,
+    messages: [...options.messages, ...run.added, ...results], verifyAction: options.verifyAction, signal: run.signal,
   }, call);
-  if (content === null) {
-    return null;
+  if (outcome.refusal === null) {
+    return outcome;
   }
   // A call the visitor saw on a card or as a block opens a paragraph, as the page opens one on its update. A call a
   // rule denied stays out of the page, as a call to a tool not offered does.
-  if (content !== DENIED) {
+  if (outcome.refusal !== DENIED) {
     run.watch?.toolCalled();
   }
-  return { role: 'tool', toolCallId: call.id, name: call.name, content };
+  return { refusal: { role: 'tool', toolCallId: call.id, name: call.name, content: outcome.refusal } };
 }
 
 // Answers every call of one model answer, so each call keeps its result in the conversation. A stopped
@@ -285,15 +294,20 @@ async function answerToolCalls(run: ConversationRun, calls: ToolCall[], tools: O
   let ran = 0;
   for (const call of calls) {
     run.signal?.throwIfAborted();
-    const refusal = refusalOf(call, tools.definitions, ran < limit) ?? await approvalRefusal(run, call, tools, results);
-    if (refusal) {
-      results.push(refusal);
+    const quickRefusal = refusalOf(call, tools.definitions, ran < limit);
+    if (quickRefusal) {
+      results.push(quickRefusal);
+      continue;
+    }
+    const gated = await approvalGate(run, call, tools, results);
+    if (gated.refusal) {
+      results.push(gated.refusal);
       continue;
     }
     ran += 1;
     // A refused call never reaches `onToolCall`, so the page opens no paragraph for it, and nor does the guard.
     run.watch?.toolCalled();
-    const result = await runToolCall(tools.source, call, run);
+    const result = await runToolCall(tools.source, call, run, gated.proof);
     options.guard?.remember([result]);
     results.push(result);
   }

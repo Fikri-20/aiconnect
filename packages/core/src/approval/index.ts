@@ -11,8 +11,8 @@ export {
 export type { ApprovalMemory } from './approvalMemory.ts';
 export { approvalPolicyOf, DEFAULT_APPROVAL_TIMEOUT_MS } from './approvalPolicy.ts';
 export type {
-  ApprovalAnswer, ApprovalDecision, ApprovalEffect, ApprovalMode, ApprovalPolicy, ApprovalReason, ApprovalRequest,
-  ApprovalRule, ApprovalSetting, ApprovalStatus, ApprovalUpdate,
+  ActionProof, ApprovalAnswer, ApprovalDecision, ApprovalEffect, ApprovalMode, ApprovalPolicy, ApprovalReason,
+  ApprovalRequest, ApprovalRule, ApprovalSetting, ApprovalStatus, ApprovalUpdate, VerifyAction,
 } from './approvalPolicy.ts';
 export { classifierInput, classifierRequest, NO_VERDICT, readVerdict } from './classifier.ts';
 export type { ClassifierInput, ClassifierVerdict } from './classifier.ts';

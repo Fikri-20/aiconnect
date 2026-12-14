@@ -4,7 +4,13 @@
 // read only, Auto lets a classifier on the visitor's own account settle each call nothing else settled, and Trust
 // runs every call a rule does not stop.
 
-import type { ToolCall, ToolDefinition } from '../types.ts';
+import type { ActionProof, ToolCall, ToolDefinition } from '../types.ts';
+
+export type { ActionProof } from '../types.ts';
+
+// Runs the site's own second factor for a call and resolves to the proof its server checks, or to null, undefined
+// or false when the visitor did not pass it.
+export type VerifyAction = (call: ToolCall) => Promise<ActionProof | null | undefined | false>;
 
 export type ApprovalMode = 'ask' | 'auto' | 'trust';
 
@@ -66,6 +72,8 @@ export interface ApprovalRequest {
   reason: 'rule' | 'mode';
   // True when Auto switched to Ask after too many blocks.
   fellBack: boolean;
+  // Set when a rule requires a second factor, so the card shows the factor's step in place of Approve.
+  factor?: 'verify';
   signal?: AbortSignal;
 }
 

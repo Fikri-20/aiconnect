@@ -8,7 +8,7 @@ import { appendAnswer, failureCodeOf, GuardStop, runConversation, takesToolImage
   '@tensorpass/aiconnect';
 import type {
   AiConnect, ApprovalMemory, ApprovalSetting, ChatGuard, ChatMessage, ConnectionState, ContentPart, ConversationHooks,
-  ConversationOptions, ProviderSession, ReadableParts, ToolCall, ToolSource, WalletFailureCode,
+  ConversationOptions, ProviderSession, ReadableParts, ToolCall, ToolSource, VerifyAction, WalletFailureCode,
 } from '@tensorpass/aiconnect';
 import { partsForModel, UNKNOWN_READS } from '@tensorpass/aiconnect/attachments';
 import { runApproval, withActivity } from './chatApproval.ts';
@@ -100,15 +100,16 @@ interface QuestionRun {
   signal: AbortSignal;
   writes: RunWrites;
   approval?: ChatApproval;
+  verifyAction?: VerifyAction;
 }
 
 // The options every run of the chat gives the conversation loop. The tools' images of earlier questions count in the
 // request as the model will read them, so they give way before the visitor's attachments do.
 function conversationOf(run: QuestionRun, messages: ChatMessage[]): ConversationOptions {
-  const { session, tools, guard, toolImages, signal, writes, approval } = run;
+  const { session, tools, guard, toolImages, signal, writes, approval, verifyAction } = run;
   const { callShown, ...hooks } = lastTurnHooks(writes.updateTurn, guard);
   return {
-    session, tools, guard, toolImages, signal,
+    session, tools, guard, toolImages, signal, verifyAction,
     messages: withinRequestBudget(toolResultsForModel(messages, toolImages)),
     approval: approval && runApproval({ ...approval, guard, updateTurn: writes.updateTurn, callShown }),
     ...hooks,
@@ -144,6 +145,7 @@ export interface SendContext {
   guard: ChatGuard;
   tools?: ToolSource;
   approval?: ChatApproval;
+  verifyAction?: VerifyAction;
   transcript: RefObject<ChatMessage[]>;
   abort: RefObject<AbortController | null>;
   setTurns: Dispatch<SetStateAction<ChatTurn[]>>;
@@ -196,7 +198,9 @@ async function settledReads(run: QuestionRun, context: SendContext): Promise<Rea
 // run's turn, and join the transcript after it once it ends. `turns` gives the turns the run starts from.
 async function runOnChat(context: SendContext, turns: (current: ChatTurn[]) => ChatTurn[],
   work: (run: QuestionRun) => Promise<void>): Promise<void> {
-  const { connection, guard, tools, approval, transcript, abort, setTurns, setFailure, setBusy, copy } = context;
+  const {
+    connection, guard, tools, approval, verifyAction, transcript, abort, setTurns, setFailure, setBusy, copy,
+  } = context;
   abort.current?.abort();
   const controller = new AbortController();
   const { signal } = controller;
@@ -205,7 +209,7 @@ async function runOnChat(context: SendContext, turns: (current: ChatTurn[]) => C
   setFailure(null);
   setTurns(turns);
   const run: QuestionRun = { session: connection.session, toolImages: false, tools, guard, transcript, signal,
-    writes: runWrites(signal, setTurns, transcript), asked: null, approval };
+    writes: runWrites(signal, setTurns, transcript), asked: null, approval, verifyAction };
   try {
     await work(run);
   } catch (reason) {

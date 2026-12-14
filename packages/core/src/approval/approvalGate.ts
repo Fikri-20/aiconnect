@@ -4,11 +4,11 @@
 // can explain it to the visitor or take another way. Stop rejects a card that waits, and the conversation ends.
 
 import { toolError } from '../toolError.ts';
-import type { ChatMessage, ProviderSession, ToolCall, ToolDefinition } from '../types.ts';
+import type { ActionProof, ChatMessage, ProviderSession, ToolCall, ToolDefinition } from '../types.ts';
 import { untilStopped } from '../untilStopped.ts';
 import { DEFAULT_APPROVAL_TIMEOUT_MS } from './approvalPolicy.ts';
 import type {
-  ApprovalAnswer, ApprovalPolicy, ApprovalRequest, ApprovalStatus, ApprovalUpdate,
+  ApprovalAnswer, ApprovalPolicy, ApprovalRequest, ApprovalStatus, ApprovalUpdate, VerifyAction,
 } from './approvalPolicy.ts';
 import { createApprovalMemory, noteApproval, noteBlock } from './approvalMemory.ts';
 import type { ApprovalMemory } from './approvalMemory.ts';
@@ -37,8 +37,16 @@ export interface GateContext {
   // The conversation so far as the site gave it and as the run added to it, without the SDK's approval instructions.
   messages: ChatMessage[];
   offered: ToolDefinition[];
+  verifyAction?: VerifyAction;
   signal?: AbortSignal;
 }
+
+// The outcome of the approval gate: a tool error in place of the call's run, or permission to run with any proof
+// the site's second factor resolved to.
+export type GateOutcome = { refusal: string } | { refusal: null; proof?: ActionProof };
+
+const EXPIRED = Symbol('expired');
+const FAILED = Symbol('failed');
 
 const MINUTE = 60_000;
 // Node.js and browsers keep a `setTimeout` delay in a 32-bit signed integer; any larger value overflows to 1 ms.
@@ -71,13 +79,13 @@ function policyNow({ policy }: ConversationApproval, memory: ApprovalMemory): Ap
   return policy.mode === 'auto' && memory.fellBack ? { ...policy, mode: 'ask' } : policy;
 }
 
-// Resolves to `'expired'` after `delayMs`, chaining timers when the delay exceeds `MAX_TIMER_MS`.
-function scheduleExpiry(delayMs: number): { promise: Promise<'expired'>; cancel: () => void } {
+// Resolves to `EXPIRED` after `delayMs`, chaining timers when the delay exceeds `MAX_TIMER_MS`.
+function scheduleExpiry(delayMs: number): { promise: Promise<typeof EXPIRED>; cancel: () => void } {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelled = false;
   let remaining = delayMs;
 
-  const promise = new Promise<'expired'>((resolve) => {
+  const promise = new Promise<typeof EXPIRED>((resolve) => {
     const step = () => {
       if (cancelled) {
         return;
@@ -92,7 +100,7 @@ function scheduleExpiry(delayMs: number): { promise: Promise<'expired'>; cancel:
           step();
           return;
         }
-        resolve('expired');
+        resolve(EXPIRED);
       }, chunk);
     };
     step();
@@ -112,65 +120,122 @@ function neverExpires(timeoutMs: number): boolean {
   return timeoutMs - MAX_TIMER_MS === timeoutMs;
 }
 
-// The visitor's answer, `expired` once the delay passes, or Stop's reason as soon as the visitor stops.
-async function answerWithin(answer: Promise<ApprovalAnswer>, timeoutMs: number, signal?: AbortSignal) {
+// The outcome of `work`, `EXPIRED` once the delay passes, or Stop's reason as soon as the visitor stops.
+async function withinTimeout<T>(
+  work: Promise<T>, timeoutMs: number, signal?: AbortSignal,
+): Promise<T | typeof EXPIRED> {
   if (signal?.aborted || neverExpires(timeoutMs)) {
-    return untilStopped(answer, signal);
+    return untilStopped(work, signal);
   }
   const expiry = scheduleExpiry(timeoutMs);
   try {
-    return await untilStopped(Promise.race([answer, expiry.promise]), signal);
+    return await untilStopped(Promise.race([work, expiry.promise]), signal);
   } finally {
     expiry.cancel();
   }
 }
 
-async function askVisitor(context: GateContext, request: ApprovalRequest): Promise<string | null> {
+function isValidProof(value: unknown): value is ActionProof {
+  if (typeof value === 'string') {
+    return value.trim().length > 0;
+  }
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Runs the site's second factor within the remaining delay. A wrong code, empty proof or closed prompt resolves to
+// `FAILED`, while Stop rejects with its abort reason immediately.
+async function runFactor(
+  verifyAction: VerifyAction, call: ToolCall, timeoutMs: number, signal?: AbortSignal,
+): Promise<ActionProof | typeof EXPIRED | typeof FAILED> {
+  signal?.throwIfAborted();
+  const attempt: Promise<ActionProof | typeof FAILED> = Promise.resolve().then(() => verifyAction(call)).then(
+    (value): ActionProof | typeof FAILED => (isValidProof(value) ? value : FAILED),
+    (): typeof FAILED => FAILED,
+  );
+  const outcome = await withinTimeout(attempt, timeoutMs, signal);
+  signal?.throwIfAborted();
+  return outcome;
+}
+
+async function askVisitor(context: GateContext, request: ApprovalRequest): Promise<GateOutcome> {
   const { approval, memory } = context;
   const timeoutMs = approval.policy.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
-  const answer = await answerWithin(approval.ask(request), timeoutMs, context.signal);
-  if (answer === 'expired') {
+  const answer = await withinTimeout(approval.ask(request), timeoutMs, context.signal);
+  if (answer === EXPIRED) {
     approval.onUpdate?.(request.call, { status: 'expired' }, request.tool);
-    return expired(timeoutMs);
+    return { refusal: expired(timeoutMs) };
   }
   if (answer === 'decline') {
     approval.onUpdate?.(request.call, { status: 'declined' }, request.tool);
-    return DECLINED;
+    return { refusal: DECLINED };
   }
   if (answer === 'approveKind' && request.reason === 'mode') {
     memory.approvedKinds.add(request.call.name);
   }
   noteApproval(memory);
   approval.onUpdate?.(request.call, { status: 'approved' }, request.tool);
-  return null;
+  return { refusal: null };
 }
 
-async function classify(context: GateContext, call: ToolCall, tool: ToolDefinition): Promise<string | null> {
+async function verifyVisitor(context: GateContext, call: ToolCall, tool: ToolDefinition): Promise<GateOutcome> {
+  const { approval, memory, verifyAction, signal } = context;
+  if (!verifyAction) {
+    return { refusal: DENIED };
+  }
+  const timeoutMs = approval.policy.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const request: ApprovalRequest = { call, tool, reason: 'rule', fellBack: false, factor: 'verify', signal };
+  const answer = await withinTimeout(approval.ask(request), timeoutMs, signal);
+  if (answer === EXPIRED) {
+    approval.onUpdate?.(call, { status: 'expired' }, tool);
+    return { refusal: expired(timeoutMs) };
+  }
+  if (answer === 'decline') {
+    approval.onUpdate?.(call, { status: 'declined' }, tool);
+    return { refusal: DECLINED };
+  }
+  signal?.throwIfAborted();
+  const remainingMs = neverExpires(timeoutMs) ? timeoutMs : timeoutMs - (Date.now() - startedAt);
+  const proof = remainingMs > 0 ? await runFactor(verifyAction, call, remainingMs, signal) : EXPIRED;
+  if (proof === EXPIRED) {
+    approval.onUpdate?.(call, { status: 'expired' }, tool);
+    return { refusal: expired(timeoutMs) };
+  }
+  if (proof === FAILED) {
+    approval.onUpdate?.(call, { status: 'declined' }, tool);
+    return { refusal: DECLINED };
+  }
+  noteApproval(memory);
+  approval.onUpdate?.(call, { status: 'approved' }, tool);
+  return { refusal: null, proof };
+}
+
+async function classify(context: GateContext, call: ToolCall, tool: ToolDefinition): Promise<GateOutcome> {
   const input = classifierInput(context.messages, context.offered, call, tool);
   const verdict = await classifyCall(context.session, input, context.signal);
   if (verdict.allow) {
     noteApproval(context.memory);
-    return null;
+    return { refusal: null };
   }
   noteBlock(context.memory);
   context.approval.onUpdate?.(call, { status: 'blocked', reason: verdict.reason }, tool);
-  return blocked(verdict.reason);
+  return { refusal: blocked(verdict.reason) };
 }
 
-// The tool error that takes the place of the call's run, or null when the call may run.
-export async function gateToolCall(context: GateContext, call: ToolCall): Promise<string | null> {
+// The tool error that takes the place of the call's run, or `{ refusal: null }` with any second factor proof.
+export async function gateToolCall(context: GateContext, call: ToolCall): Promise<GateOutcome> {
   const { memory } = context;
   const tool = context.offered.find((definition) => definition.name === call.name);
   const policy = policyNow(context.approval, memory);
   const decision = decideApproval({ call, tool, policy, approvedKinds: memory.approvedKinds });
   if (!tool) {
-    return DENIED;
+    return { refusal: DENIED };
   }
   switch (decision.verdict) {
     case 'run':
-      return null;
+      return { refusal: null };
     case 'deny':
-      return DENIED;
+      return { refusal: DENIED };
     case 'classify':
       return classify(context, call, tool);
     case 'ask': {
@@ -178,10 +243,11 @@ export async function gateToolCall(context: GateContext, call: ToolCall): Promis
       const fellBack = reason === 'mode' && memory.fellBack;
       return askVisitor(context, { call, tool, reason, fellBack, signal: context.signal });
     }
-    // Second factor and cosign flows land in later issues; fail closed until they are wired into the gate.
     case 'verify':
+      return verifyVisitor(context, call, tool);
+    // Cosign flows land in a later issue; fail closed until they are wired into the gate.
     case 'cosign':
     case 'verifyAndCosign':
-      return DENIED;
+      return { refusal: DENIED };
   }
 }

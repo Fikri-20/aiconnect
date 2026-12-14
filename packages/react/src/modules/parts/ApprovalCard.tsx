@@ -51,15 +51,16 @@ interface CardProps {
 
 function CardButtons({ activity }: { activity: ToolActivity }) {
   const { moduleMessages: copy } = useModuleCopy();
+  const verify = activity.approval?.factor === 'verify';
   const answer = (value: ApprovalAnswer) => (event: MouseEvent<HTMLButtonElement>) => answered(event,
     () => activity.decide?.(value));
   return (
     <div className="aic-approval-actions">
       <button type="button" className="aic-approval-button" data-primary="" onClick={answer('approve')}>
-        {copy.approve}
+        {verify ? copy.verify : copy.approve}
       </button>
       <button type="button" className="aic-approval-button" onClick={answer('decline')}>{copy.decline}</button>
-      {activity.approval?.offersKind ? (
+      {!verify && activity.approval?.offersKind ? (
         <button type="button" className="aic-approval-button" data-quiet="" onClick={answer('approveKind')}>
           {copy.approveKind}
         </button>
@@ -71,16 +72,18 @@ function CardButtons({ activity }: { activity: ToolActivity }) {
 function PendingCard({ activity, label, live, details }: CardProps) {
   const { moduleMessages: copy } = useModuleCopy();
   const titleId = useId();
+  const verify = activity.approval?.factor === 'verify';
   const open = live && Boolean(activity.decide);
+  const verifying = live && Boolean(activity.approval?.verifying);
   return (
     <div className="aic-approval" role="group" aria-labelledby={titleId} data-state="pending">
       <p className="aic-approval-title" id={titleId}>
-        {copy.approvalTitle} <span className="aic-approval-action">{label}</span>
+        {verify ? copy.verifyTitle : copy.approvalTitle} <span className="aic-approval-action">{label}</span>
       </p>
       {activity.approval?.fellBack ? <p className="aic-approval-note">{copy.approvalFellBack}</p> : null}
       {details ?? <ArgumentFields args={activity.call.arguments} />}
       {open ? <CardButtons activity={activity} /> : (
-        <p className="aic-approval-status">{copy.approvalUnanswered}</p>
+        <p className="aic-approval-status">{verifying ? copy.verifying : copy.approvalUnanswered}</p>
       )}
     </div>
   );

@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WalletRequestError } from '@tensorpass/aiconnect';
-import type { ApprovalSetting, ConnectionState, GuardPolicy, ToolSource } from '@tensorpass/aiconnect';
+import type { ApprovalSetting, ConnectionState, GuardPolicy, ToolSource, VerifyAction } from '@tensorpass/aiconnect';
 import { useAiConnect } from '../../AiConnectProvider.tsx';
 import { useChatKeptUnder } from '../../useAiChat.ts';
 import { useConversationKey } from '../../useKeptConversation.ts';
@@ -22,6 +22,7 @@ export interface ModuleChatOptions {
   guards?: GuardPolicy;
   toolImages?: boolean;
   approval?: ApprovalSetting;
+  verifyAction?: VerifyAction;
   // The module's form, which names the key its conversation is kept under, or null for one that keeps none.
   variant: ChatVariant | null;
 }
@@ -143,10 +144,12 @@ function useResetOnSignOut(reset: () => void) {
   }), [client, reset]);
 }
 
-export function useModuleChat({ system, tools, mcp, guards, toolImages, approval, variant }: ModuleChatOptions) {
+export function useModuleChat({
+  system, tools, mcp, guards, toolImages, approval, verifyAction, variant,
+}: ModuleChatOptions) {
   const toolSource = useMemo(() => tools ?? (mcp ? mcpTools(mcp) : undefined), [tools, mcp]);
   const keptAs = useConversationKey(variant, system);
-  const chat = useChatKeptUnder({ system, tools: toolSource, guards, toolImages, approval }, keptAs);
+  const chat = useChatKeptUnder({ system, tools: toolSource, guards, toolImages, approval, verifyAction }, keptAs);
   const { pendingQuestion, ask, forget } = usePendingQuestion(chat.send);
   const draft = useCarriedDraft();
   const { turns, reset: resetChat, dropFailedTurn } = chat;

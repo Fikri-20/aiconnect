@@ -10,7 +10,7 @@ export {
 } from './approval/index.ts';
 export type {
   ApprovalAnswer, ApprovalDecision, ApprovalEffect, ApprovalMemory, ApprovalMode, ApprovalPolicy, ApprovalRequest,
-  ApprovalRule, ApprovalSetting, ApprovalStatus, ApprovalUpdate, ConfirmedAction, ConversationApproval,
+  ApprovalRule, ApprovalSetting, ApprovalStatus, ApprovalUpdate, ConfirmedAction, ConversationApproval, VerifyAction,
 } from './approval/index.ts';
 export type { AttachmentPolicy } from './attachments/attachmentPolicy.ts';
 export {

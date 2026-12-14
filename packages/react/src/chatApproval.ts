@@ -21,6 +21,10 @@ export interface ToolApproval {
   offersKind?: boolean;
   // True on a card shown because Auto switched to Ask after too many blocks.
   fellBack?: boolean;
+  // Set when a rule requires a second factor, so the card shows the factor's step in place of Approve.
+  factor?: 'verify';
+  // True while the site's second factor runs after the visitor chose Verify.
+  verifying?: boolean;
 }
 
 type UpdateTurn = (change: (turn: ChatTurn) => ChatTurn) => void;
@@ -51,20 +55,46 @@ function pendingCard(request: ApprovalRequest, decide: (answer: ApprovalAnswer) 
     ...activity,
     approval: {
       status: 'pending', title: request.tool.title, offersKind: request.reason === 'mode', fellBack: request.fellBack,
+      ...(request.factor ? { factor: request.factor } : {}),
     },
     decide,
   });
 }
 
+function settledApproval(
+  previous: ToolApproval | undefined, status: Exclude<ApprovalStatus, 'pending'>, reason: string | undefined,
+  title: string | undefined,
+): ToolApproval {
+  const next: ToolApproval = { ...previous, status, reason, title };
+  delete next.verifying;
+  return next;
+}
+
 // The approval of one question's run. The answer of a card resolves once, and a card the run no longer waits for, as
-// after Stop, takes no answer.
+// after Stop, takes no answer. When a rule asks for a second factor, confirming marks the card as verifying until
+// `verifyAction` settles.
 export function runApproval({ setting, memory, guard, updateTurn, allowAnyway, callShown }: RunApprovalOptions):
   ConversationApproval {
   return {
     policy: approvalPolicyOf(setting),
     memory,
     ask: (request) => new Promise<ApprovalAnswer>((resolve) => {
-      updateTurn((turn) => withActivity(turn, request.call, pendingCard(request, resolve),
+      let answered = false;
+      const decide = (answer: ApprovalAnswer) => {
+        if (answered) {
+          return;
+        }
+        answered = true;
+        if (request.factor === 'verify' && answer === 'approve') {
+          updateTurn((turn) => withActivity(turn, request.call, (activity) => ({
+            ...activity,
+            approval: activity.approval ? { ...activity.approval, verifying: true } : activity.approval,
+            decide: undefined,
+          }), guard.toolVisible(request.call.name)));
+        }
+        resolve(answer);
+      };
+      updateTurn((turn) => withActivity(turn, request.call, pendingCard(request, decide),
         guard.toolVisible(request.call.name)));
     }),
     onUpdate: (call, { status, reason }, tool: ToolDefinition) => {
@@ -73,7 +103,7 @@ export function runApproval({ setting, memory, guard, updateTurn, allowAnyway, c
       }
       updateTurn((turn) => withActivity(turn, call, (activity) => ({
         ...activity,
-        approval: { ...activity.approval, status, reason, title: tool.title },
+        approval: settledApproval(activity.approval, status, reason, tool.title),
         decide: undefined,
         allowAnyway: status === 'blocked' ? () => allowAnyway(call) : undefined,
       }), guard.toolVisible(call.name)));

@@ -15,6 +15,7 @@ import type { RefObject } from 'react';
 import { createApprovalMemory, createChatGuard } from '@tensorpass/aiconnect';
 import type {
   ApprovalAnswer, ApprovalMemory, ApprovalSetting, ChatGuard, ChatMessage, GuardPolicy, ToolCall, ToolSource,
+  VerifyAction,
 } from '@tensorpass/aiconnect';
 import { UNKNOWN_READS } from '@tensorpass/aiconnect/attachments';
 import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
@@ -78,6 +79,9 @@ export interface UseAiChatOptions {
   // Tool approval, off unless the site sets it: `ask`, `auto`, `trust`, or a policy with the site's rules
   // (@tensorpass/aiconnect/approval). A site that sets nothing runs every tool as soon as the model asks.
   approval?: ApprovalSetting;
+  // Runs the site's own second factor for a call whose rule asks for `verify`, and resolves to the proof its server
+  // checks.
+  verifyAction?: VerifyAction;
 }
 
 // Before the first question there is no answer, so no link to draw.
@@ -123,7 +127,7 @@ type ChatState = ReturnType<typeof useChatState>;
 // the visitor allows anyway runs on the connection of that moment, unless an answer runs or the chat left the page.
 function useRunContext(options: UseAiChatOptions, chat: ChatState, left: RefObject<boolean>) {
   const { client, moduleMessages, failureMessages } = useAiConnect();
-  const { tools, guards, toolImages = true, approval } = options;
+  const { tools, guards, toolImages = true, approval, verifyAction } = options;
   const { transcriptRef, abortRef, activeGuardRef, approvalMemoryRef, setGuard, setTurns, setFailure, setBusy } = chat;
   return useCallback(function contextOf(connection: SendContext['connection']): SendContext {
     activeGuardRef.current ??= createChatGuard(guards);
@@ -137,11 +141,11 @@ function useRunContext(options: UseAiChatOptions, chat: ChatState, left: RefObje
     const chatApproval: ChatApproval | undefined = approval
       ? { setting: approval, memory: approvalMemoryRef.current, allowAnyway }
       : undefined;
-    return { connection, toolImages, guard: activeGuardRef.current, tools, approval: chatApproval,
+    return { connection, toolImages, guard: activeGuardRef.current, tools, approval: chatApproval, verifyAction,
       transcript: transcriptRef, abort: abortRef, setTurns, setFailure, setBusy, copy: moduleMessages,
       failures: { client, messages: failureMessages } };
-  }, [client, tools, guards, toolImages, approval, moduleMessages, failureMessages, left, transcriptRef, abortRef,
-    activeGuardRef, approvalMemoryRef, setGuard, setTurns, setFailure, setBusy]);
+  }, [client, tools, guards, toolImages, approval, verifyAction, moduleMessages, failureMessages, left, transcriptRef,
+    abortRef, activeGuardRef, approvalMemoryRef, setGuard, setTurns, setFailure, setBusy]);
 }
 
 // The chat, with its conversation kept under `key` (useKeptConversation.ts), or under none when it is null. The

@@ -526,3 +526,25 @@ test('verify, cosign and combined rules fail closed in the gate without showing 
       assert.equal(requests[1].messages.at(-1)?.content, DENIED);
     }
   });
+
+test('a verify rule runs verifyAction after the visitor confirms and passes the proof to the tool', async () => {
+  const { tools, ran } = bookshop();
+  const { session } = playedSession([calling(ORDER), says('Ordered.')]);
+  const { approval, cards, updates } = answering(
+    { mode: 'trust', rules: [{ tool: 'place_order', effect: 'verify' }] },
+    ['approve'],
+  );
+  const verified: ToolCall[] = [];
+  await runConversation({
+    session, tools, messages: QUESTION, approval,
+    verifyAction: async (call) => {
+      verified.push(call);
+      return 'proof-1';
+    },
+  });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].factor, 'verify');
+  assert.equal(verified.length, 1);
+  assert.equal(ran.length, 1);
+  assert.deepEqual(updates, ['o1:approved']);
+});

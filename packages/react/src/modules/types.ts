@@ -5,7 +5,7 @@
 // the page add how they open.
 
 import type { ReactNode, Ref } from 'react';
-import type { ApprovalSetting, GuardPolicy, ToolSource } from '@tensorpass/aiconnect';
+import type { ApprovalSetting, GuardPolicy, ToolSource, VerifyAction } from '@tensorpass/aiconnect';
 import type { AttachmentPolicy, PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import type { ChatTurn } from '../useAiChat.ts';
 import type { ApprovalDetails } from './parts/ApprovalCard.tsx';
@@ -58,6 +58,9 @@ export interface AiModuleProps {
   // classifier on the visitor's account settle each such call, `trust` runs them, and a policy adds the site's rules,
   // such as `{ tool: 'place_order', effect: 'ask' }` for an action it always confirms (@tensorpass/aiconnect/approval).
   approval?: ApprovalSetting;
+  // Runs the site's own second factor for a call whose rule asks for `verify`, and resolves to the proof its server
+  // checks.
+  verifyAction?: VerifyAction;
   // What a call that waits for the visitor will do, drawn from the site's own data, such as the book and the price of
   // an order. The card shows the call's arguments as labelled fields without it.
   approvalDetails?: ApprovalDetails;

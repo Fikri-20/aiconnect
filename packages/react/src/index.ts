@@ -8,7 +8,8 @@ export type { ToolApproval } from './chatApproval.ts';
 export type { ApprovalDetails } from './modules/parts/ApprovalCard.tsx';
 export type { ApprovalMessages } from './approvalMessages.ts';
 export type {
-  ApprovalAnswer, ApprovalMode, ApprovalPolicy, ApprovalRule, ApprovalSetting, ApprovalStatus,
+  ActionProof, ApprovalAnswer, ApprovalMode, ApprovalPolicy, ApprovalRule, ApprovalSetting, ApprovalStatus,
+  VerifyAction,
 } from '@tensorpass/aiconnect';
 export type { AttachmentPolicy, PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 export { builtInLauncherMessages } from './launcher.ts';

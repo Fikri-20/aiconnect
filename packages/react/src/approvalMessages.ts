@@ -25,6 +25,10 @@ export interface ApprovalMessages {
   allowAnyway: string;
   // Shown on the cards once Auto switched to Ask after too many blocks.
   approvalFellBack: string;
+  // The card's heading and primary button when a rule requires a second factor, and the status while it runs.
+  verifyTitle: string;
+  verify: string;
+  verifying: string;
 }
 
 const en: ApprovalMessages = {
@@ -41,6 +45,9 @@ const en: ApprovalMessages = {
   approvalBlocked: 'Action blocked',
   allowAnyway: 'Allow anyway',
   approvalFellBack: 'Too many actions were blocked. This chat now asks you before each action.',
+  verifyTitle: 'Verify this action?',
+  verify: 'Verify',
+  verifying: 'Verifying',
 };
 
 const fr: ApprovalMessages = {
@@ -58,6 +65,9 @@ const fr: ApprovalMessages = {
   allowAnyway: 'Autoriser quand même',
   approvalFellBack: 'Trop d\'actions ont été bloquées. Cette conversation vous demande maintenant votre accord avant '
     + 'chaque action.',
+  verifyTitle: 'Vérifier cette action\u00a0?',
+  verify: 'Vérifier',
+  verifying: 'Vérification en cours',
 };
 
 const he: ApprovalMessages = {
@@ -74,6 +84,9 @@ const he: ApprovalMessages = {
   approvalBlocked: 'הפעולה נחסמה',
   allowAnyway: 'לאפשר בכל זאת',
   approvalFellBack: 'יותר מדי פעולות נחסמו. מעכשיו השיחה הזו תבקש את אישורך לפני כל פעולה.',
+  verifyTitle: 'לאמת את הפעולה?',
+  verify: 'אימות',
+  verifying: 'מאמת',
 };
 
 const ar: ApprovalMessages = {
@@ -90,6 +103,9 @@ const ar: ApprovalMessages = {
   approvalBlocked: 'تم حظر الإجراء',
   allowAnyway: 'السماح على أي حال',
   approvalFellBack: 'تم حظر عدد كبير من الإجراءات. ستطلب هذه المحادثة موافقتك الآن قبل كل إجراء.',
+  verifyTitle: 'هل تريد التحقق من هذا الإجراء؟',
+  verify: 'تحقق',
+  verifying: 'جارٍ التحقق',
 };
 
 const zh: ApprovalMessages = {
@@ -106,6 +122,9 @@ const zh: ApprovalMessages = {
   approvalBlocked: '操作已被拦截',
   allowAnyway: '仍然允许',
   approvalFellBack: '被拦截的操作过多。此对话现在会在每次操作前征求你的同意。',
+  verifyTitle: '验证此操作？',
+  verify: '验证',
+  verifying: '正在验证',
 };
 
 export const builtInApprovalMessages: Record<Locale, ApprovalMessages> = { en, fr, he, ar, zh };
